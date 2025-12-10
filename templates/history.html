@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="id">
+<head>
+    <meta charset="utf-8">
+    <title>Riwayat Eksekusi - DSA Digital Signature</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <style>
+        .history-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 16px 0;
+            font-size: 14px;
+        }
+        .history-table thead {
+            background-color: #f0f0f0;
+            font-weight: bold;
+        }
+        .history-table th, .history-table td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid #ddd;
+        }
+        .history-table tbody tr:hover {
+            background-color: #f9f9f9;
+        }
+        .status-success {
+            color: green;
+            font-weight: bold;
+        }
+        .status-error {
+            color: red;
+            font-weight: bold;
+        }
+        .status-warning {
+            color: orange;
+            font-weight: bold;
+        }
+        .op-type {
+            background-color: #e3f2fd;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: bold;
+        }
+        .pagination {
+            text-align: center;
+            margin: 20px 0;
+        }
+        .pagination a, .pagination span {
+            padding: 8px 12px;
+            margin: 0 4px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            text-decoration: none;
+            color: #333;
+        }
+        .pagination a:hover {
+            background-color: #f0f0f0;
+        }
+        .pagination .current {
+            background-color: #007bff;
+            color: white;
+            border-color: #007bff;
+        }
+        .filter-controls {
+            margin-bottom: 20px;
+            padding: 12px;
+            background-color: #f9f9f9;
+            border-radius: 4px;
+        }
+        .filter-controls a {
+            padding: 8px 16px;
+            margin: 4px;
+            background-color: #007bff;
+            color: white;
+            text-decoration: none;
+            border-radius: 4px;
+            display: inline-block;
+        }
+        .filter-controls a:hover {
+            background-color: #0056b3;
+        }
+        .filter-controls a.active {
+            background-color: #28a745;
+        }
+        .info-box {
+            padding: 12px;
+            background-color: #e8f5e9;
+            border-left: 4px solid #4caf50;
+            margin-bottom: 16px;
+            border-radius: 4px;
+        }
+        .text-truncate {
+            max-width: 200px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📊 Riwayat Eksekusi Sistem DSA</h1>
+        <p class="subtitle">Lihat dan kelola semua operasi yang telah dilakukan dalam sistem.</p>
+
+        <div class="info-box">
+            <strong>Total Eksekusi:</strong> {{ total_count }} operasi | 
+            <strong>Halaman:</strong> {{ page }} / {{ total_pages }}
+        </div>
+
+        <!-- Tombol navigasi -->
+        <div class="filter-controls">
+            <a href="/">← Kembali ke Utama</a>
+            <a href="/statistics">Lihat Statistik →</a>
+        </div>
+
+        <!-- Filter operasi -->
+        <div class="filter-controls">
+            <strong>Filter by Type:</strong>
+            <a href="/history" {% if not request.args.get('type') %}class="active"{% endif %}>Semua</a>
+            <a href="/history?type=key-gen" {% if request.args.get('type') == 'key-gen' %}class="active"{% endif %}>Generate Key</a>
+            <a href="/history?type=sign" {% if request.args.get('type') == 'sign' %}class="active"{% endif %}>Sign</a>
+            <a href="/history?type=verify" {% if request.args.get('type') == 'verify' %}class="active"{% endif %}>Verify</a>
+            <a href="/history?type=hash" {% if request.args.get('type') == 'hash' %}class="active"{% endif %}>Hash</a>
+        </div>
+
+        <!-- Tabel History -->
+        <table class="history-table">
+            <thead>
+                <tr>
+                    <th>No</th>
+                    <th>Waktu</th>
+                    <th>Operasi</th>
+                    <th>Nama Operasi</th>
+                    <th>Input</th>
+                    <th>Output</th>
+                    <th>Waktu Eksekusi (ms)</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% if history %}
+                    {% for record in history %}
+                        <tr>
+                            <td>{{ record.id }}</td>
+                            <td>{{ record.timestamp[:19].replace('T', ' ') }}</td>
+                            <td><span class="op-type">{{ record.operation_type }}</span></td>
+                            <td>{{ record.operation_name }}</td>
+                            <td>
+                                <span class="text-truncate" title="{{ record.input_data or '' }}">
+                                    {{ record.input_data or '-' }}
+                                </span>
+                            </td>
+                            <td>
+                                <span class="text-truncate" title="{{ record.output_data or '' }}">
+                                    {{ record.output_data or '-' }}
+                                </span>
+                            </td>
+                            <td>
+                                {% if record.execution_time_ms %}
+                                    {{ "%.3f"|format(record.execution_time_ms) }}
+                                {% else %}
+                                    -
+                                {% endif %}
+                            </td>
+                            <td>
+                                <span class="status-{{ record.status }}">{{ record.status.upper() }}</span>
+                                {% if record.error_message %}
+                                    <br><small style="color: red;">{{ record.error_message }}</small>
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                {% else %}
+                    <tr>
+                        <td colspan="8" style="text-align: center; color: #999;">
+                            Belum ada riwayat. Mulai lakukan operasi di halaman utama.
+                        </td>
+                    </tr>
+                {% endif %}
+            </tbody>
+        </table>
+
+        <!-- Pagination -->
+        {% if total_pages > 1 %}
+            <div class="pagination">
+                {% if page > 1 %}
+                    <a href="/history?page=1">« Awal</a>
+                    <a href="/history?page={{ page - 1 }}">‹ Sebelumnya</a>
+                {% endif %}
+
+                {% for p in range(max(1, page - 2), min(total_pages + 1, page + 3)) %}
+                    {% if p == page %}
+                        <span class="current">{{ p }}</span>
+                    {% else %}
+                        <a href="/history?page={{ p }}">{{ p }}</a>
+                    {% endif %}
+                {% endfor %}
+
+                {% if page < total_pages %}
+                    <a href="/history?page={{ page + 1 }}">Selanjutnya ›</a>
+                    <a href="/history?page={{ total_pages }}">Akhir »</a>
+                {% endif %}
+            </div>
+        {% endif %}
+
+        <!-- Informasi tambahan -->
+        <div style="margin-top: 32px; padding: 16px; background-color: #f5f5f5; border-radius: 4px;">
+            <h3>Informasi Riwayat</h3>
+            <ul>
+                <li>Setiap operasi (Sign, Verify, Hash, Generate Key) akan dicatat otomatis</li>
+                <li>Data input/output dipotong untuk preview (max 500 karakter)</li>
+                <li>Waktu eksekusi diukur dalam millisecond (ms)</li>
+                <li>Status menunjukkan apakah operasi berhasil, error, atau warning</li>
+                <li>Untuk statistik lengkap, kunjungi <a href="/statistics">halaman Statistik</a></li>
+            </ul>
+        </div>
+    </div>
+</body>
+</html>

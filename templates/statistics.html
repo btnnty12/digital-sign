@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="id">
+<head>
+    <meta charset="utf-8">
+    <title>Statistik Operasi - DSA Digital Signature</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <style>
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 20px;
+            margin: 20px 0;
+        }
+        .stat-card {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        .stat-card h3 {
+            margin: 0 0 10px 0;
+            font-size: 16px;
+            font-weight: normal;
+        }
+        .stat-card .value {
+            font-size: 32px;
+            font-weight: bold;
+            margin: 10px 0;
+        }
+        .stat-card .unit {
+            font-size: 12px;
+            opacity: 0.8;
+        }
+        .stats-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+        }
+        .stats-table thead {
+            background-color: #f0f0f0;
+            font-weight: bold;
+        }
+        .stats-table th, .stats-table td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid #ddd;
+        }
+        .stats-table tbody tr:hover {
+            background-color: #f9f9f9;
+        }
+        .op-type {
+            background-color: #e3f2fd;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: bold;
+        }
+        .progress-bar {
+            width: 100%;
+            height: 20px;
+            background-color: #e0e0e0;
+            border-radius: 10px;
+            overflow: hidden;
+            margin: 8px 0;
+        }
+        .progress-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+            transition: width 0.3s ease;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 11px;
+            font-weight: bold;
+        }
+        .chart-container {
+            margin: 20px 0;
+            padding: 20px;
+            background-color: #f9f9f9;
+            border-radius: 8px;
+        }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <div class="container">
+        <h1>📈 Statistik Operasi Sistem DSA</h1>
+        <p class="subtitle">Analisis performa dan penggunaan sistem berdasarkan data eksekusi.</p>
+
+        <!-- Tombol navigasi -->
+        <div style="margin-bottom: 20px;">
+            <a href="/" style="padding: 8px 16px; background-color: #007bff; color: white; text-decoration: none; border-radius: 4px; display: inline-block; margin-right: 8px;">← Kembali ke Utama</a>
+            <a href="/history" style="padding: 8px 16px; background-color: #28a745; color: white; text-decoration: none; border-radius: 4px; display: inline-block;">Lihat Riwayat →</a>
+        </div>
+
+        <!-- Summary Statistics -->
+        <h2>📊 Ringkasan Keseluruhan</h2>
+        <div class="stats-grid" id="summary-cards">
+            <!-- Akan diisi oleh JavaScript -->
+        </div>
+
+        <!-- Detailed Statistics -->
+        <h2>📋 Statistik per Operasi</h2>
+        <table class="stats-table">
+            <thead>
+                <tr>
+                    <th>Operasi</th>
+                    <th>Nama Operasi</th>
+                    <th>Total Eksekusi</th>
+                    <th>Total Waktu (ms)</th>
+                    <th>Rata-rata Waktu (ms)</th>
+                    <th>Eksekusi Terakhir</th>
+                    <th>Proporsi</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% if statistics %}
+                    {% set total_exec = statistics|map(attribute='total_executions')|sum %}
+                    {% for stat in statistics %}
+                        <tr>
+                            <td><span class="op-type">{{ stat.operation_type }}</span></td>
+                            <td>{{ stat.operation_name }}</td>
+                            <td><strong>{{ stat.total_executions }}</strong></td>
+                            <td>{{ "%.2f"|format(stat.total_time_ms) }}</td>
+                            <td>{{ "%.3f"|format(stat.avg_time_ms) }}</td>
+                            <td>{{ stat.last_execution[:19].replace('T', ' ') if stat.last_execution else '-' }}</td>
+                            <td>
+                                <div class="progress-bar">
+                                    {% if total_exec > 0 %}
+                                        {% set percentage = (stat.total_executions / total_exec) * 100 %}
+                                        <div class="progress-fill" style="width: {{ percentage }}%">
+                                            {{ "%.1f"|format(percentage) }}%
+                                        </div>
+                                    {% endif %}
+                                </div>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                {% else %}
+                    <tr>
+                        <td colspan="7" style="text-align: center; color: #999;">
+                            Belum ada statistik. Mulai lakukan operasi di halaman utama.
+                        </td>
+                    </tr>
+                {% endif %}
+            </tbody>
+        </table>
+
+        <!-- Chart visualization -->
+        {% if statistics %}
+            <div class="chart-container">
+                <h3>Visualisasi Eksekusi</h3>
+                <canvas id="executionChart" width="400" height="150"></canvas>
+            </div>
+
+            <div class="chart-container">
+                <h3>Distribusi Waktu Eksekusi</h3>
+                <canvas id="timeChart" width="400" height="150"></canvas>
+            </div>
+        {% endif %}
+
+        <!-- Tips -->
+        <div style="margin-top: 32px; padding: 16px; background-color: #f5f5f5; border-radius: 4px;">
+            <h3>💡 Tips</h3>
+            <ul>
+                <li><strong>Total Eksekusi:</strong> Jumlah berapa kali setiap operasi dijalankan</li>
+                <li><strong>Total Waktu:</strong> Akumulasi waktu untuk semua eksekusi operasi tersebut</li>
+                <li><strong>Rata-rata Waktu:</strong> Waktu rata-rata per eksekusi (Total / Count)</li>
+                <li><strong>Proporsi:</strong> Persentase operasi ini terhadap total semua operasi</li>
+                <li>Semakin tinggi rata-rata waktu, semakin kompleks operasi tersebut</li>
+            </ul>
+        </div>
+    </div>
+
+    <script>
+        // Fetch statistics data
+        fetch('/statistics-api')
+            .then(response => response.json())
+            .then(data => {
+                const stats = data.data;
+                
+                // Calculate summary
+                const totalExec = stats.reduce((sum, s) => sum + s.total_executions, 0);
+                const totalTime = stats.reduce((sum, s) => sum + s.total_time_ms, 0);
+                const avgTime = totalExec > 0 ? totalTime / totalExec : 0;
+                
+                // Create summary cards
+                const summaryHtml = `
+                    <div class="stat-card">
+                        <h3>Total Operasi</h3>
+                        <div class="value">${totalExec}</div>
+                        <div class="unit">eksekusi</div>
+                    </div>
+                    <div class="stat-card">
+                        <h3>Total Waktu</h3>
+                        <div class="value">${totalTime.toFixed(2)}</div>
+                        <div class="unit">milliseconds</div>
+                    </div>
+                    <div class="stat-card">
+                        <h3>Rata-rata Waktu</h3>
+                        <div class="value">${avgTime.toFixed(3)}</div>
+                        <div class="unit">ms per operasi</div>
+                    </div>
+                    <div class="stat-card">
+                        <h3>Jenis Operasi</h3>
+                        <div class="value">${stats.length}</div>
+                        <div class="unit">tipe operasi</div>
+                    </div>
+                `;
+                document.getElementById('summary-cards').innerHTML = summaryHtml;
+                
+                // Create execution chart
+                const opNames = stats.map(s => s.operation_name);
+                const execCounts = stats.map(s => s.total_executions);
+                
+                const ctx1 = document.getElementById('executionChart');
+                if (ctx1) {
+                    new Chart(ctx1, {
+                        type: 'bar',
+                        data: {
+                            labels: opNames,
+                            datasets: [{
+                                label: 'Jumlah Eksekusi',
+                                data: execCounts,
+                                backgroundColor: 'rgba(102, 126, 234, 0.8)',
+                                borderColor: 'rgba(102, 126, 234, 1)',
+                                borderWidth: 1
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: true,
+                            scales: {
+                                y: {
+                                    beginAtZero: true,
+                                    max: Math.max(...execCounts) + 1
+                                }
+                            }
+                        }
+                    });
+                }
+                
+                // Create time chart
+                const avgTimes = stats.map(s => s.avg_time_ms);
+                
+                const ctx2 = document.getElementById('timeChart');
+                if (ctx2) {
+                    new Chart(ctx2, {
+                        type: 'line',
+                        data: {
+                            labels: opNames,
+                            datasets: [{
+                                label: 'Rata-rata Waktu (ms)',
+                                data: avgTimes,
+                                borderColor: 'rgba(118, 75, 162, 1)',
+                                backgroundColor: 'rgba(118, 75, 162, 0.1)',
+                                borderWidth: 2,
+                                tension: 0.4,
+                                fill: true,
+                                pointRadius: 5,
+                                pointBackgroundColor: 'rgba(118, 75, 162, 1)',
+                                pointBorderColor: '#fff',
+                                pointBorderWidth: 2
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: true,
+                            scales: {
+                                y: {
+                                    beginAtZero: true
+                                }
+                            }
+                        }
+                    });
+                }
+            })
+            .catch(error => console.error('Error:', error));
+    </script>
+</body>
+</html>

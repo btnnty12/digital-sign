@@ -4,10 +4,12 @@ import base64
 import time
 from typing import Tuple, Optional
 
-from flask import Flask, render_template, request
+from flask import Flask, render_template, request, jsonify
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import dsa
 from cryptography.exceptions import InvalidSignature
+
+from database import init_db, add_history, get_all_history, get_statistics, get_history_by_type, get_history_count
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 KEYS_DIR = os.path.join(APP_DIR, "keys")
@@ -15,6 +17,9 @@ PRIVATE_KEY_PATH = os.path.join(KEYS_DIR, "private_key.pem")
 PUBLIC_KEY_PATH = os.path.join(KEYS_DIR, "public_key.pem")
 
 app = Flask(__name__)
+
+# Inisialisasi database
+init_db()
 
 # ==== Helper: DSA basics ====
 def ensure_dir(path: str):
@@ -67,6 +72,20 @@ def verify_signature(signature: bytes, data: bytes, public_key) -> Tuple[bool, f
         elapsed_ms = (time.perf_counter() - start) * 1000.0
         return False, elapsed_ms
 
+def detect_and_decode_signature(signature_text: str) -> Tuple[bytes, str]:
+    """
+    Mencoba mendeteksi signature Base64; jika gagal, gunakan bytes mentah.
+    
+    Returns:
+        (signature_bytes, decode_mode)
+    """
+    sig_clean = (signature_text or "").strip()
+    try:
+        sig_candidate = base64.b64decode(sig_clean, validate=True)
+        return sig_candidate, "base64"
+    except Exception:
+        return sig_clean.encode("utf-8"), "raw"
+
 def bytes_to_decimal_string(b: bytes, limit: int = 50) -> str:
     nums = list(b)
     shown = nums[:limit]
@@ -84,17 +103,32 @@ def route_gen_keys():
     try:
         key_size = int(key_size_str)
     except ValueError:
-        return render_template("index.html", keys_exists=_keys_ok(),
-                               result={"section": "gen-keys", "error": "Ukuran kunci tidak valid."})
+        result = {"section": "gen-keys", "error": "Ukuran kunci tidak valid."}
+        add_history("key-gen", "Generate Keys", error_message="Invalid key size", status="error")
+        return render_template("index.html", keys_exists=_keys_ok(), result=result)
 
     allowed_sizes = {1024, 2048, 3072}
     if key_size not in allowed_sizes:
-        return render_template("index.html", keys_exists=_keys_ok(),
-                               result={"section": "gen-keys", "error": "Ukuran kunci harus 1024, 2048, atau 3072."})
+        result = {"section": "gen-keys", "error": "Ukuran kunci harus 1024, 2048, atau 3072."}
+        add_history("key-gen", "Generate Keys", error_message=f"Invalid key size: {key_size}", status="error")
+        return render_template("index.html", keys_exists=_keys_ok(), result=result)
 
+    start_time = time.perf_counter()
     generate_keys(key_size=key_size)
+    exec_time = (time.perf_counter() - start_time) * 1000.0
+    
+    # Catat di history
+    add_history(
+        operation_type="key-gen",
+        operation_name="Generate Keys",
+        input_data=f"key_size={key_size}",
+        output_data=f"keys created: {PRIVATE_KEY_PATH}, {PUBLIC_KEY_PATH}",
+        execution_time_ms=exec_time,
+        status="success"
+    )
+    
     return render_template("index.html", keys_exists=True,
-                           result={"section": "gen-keys", "key_size": key_size, "message": "Kunci berhasil dibuat."})
+                           result={"section": "gen-keys", "key_size": key_size, "message": "Kunci berhasil dibuat.", "exec_time": f"{exec_time:.3f}"})
 
 @app.route("/encdec-name", methods=["POST"])
 def route_encdec_name():
@@ -103,10 +137,12 @@ def route_encdec_name():
     show_ascii = bool(request.form.get("show_ascii"))
 
     if not name:
+        add_history("sign", "Encrypt Name", error_message="Empty name", status="error")
         return render_template("index.html", keys_exists=_keys_ok(),
                                result={"section": "encdec-name", "error": "Nama tidak boleh kosong."})
 
     if not _keys_ok():
+        add_history("sign", "Encrypt Name", input_data=name, error_message="Keys not available", status="error")
         return render_template("index.html", keys_exists=False,
                                result={"section": "encdec-name", "error": "Kunci belum tersedia. Silakan Generate Keys."})
 
@@ -116,6 +152,17 @@ def route_encdec_name():
 
     signature, enc_ms = sign_data(data, priv)
     is_valid, dec_ms = verify_signature(signature, data, pub)
+
+    # Catat di history
+    add_history(
+        operation_type="sign",
+        operation_name="Encrypt Name",
+        input_data=name,
+        output_data=base64.b64encode(signature).decode("ascii")[:100],
+        execution_time_ms=enc_ms + dec_ms,
+        status="success" if is_valid else "warning",
+        additional_info=f"signature_size={len(signature)}"
+    )
 
     result = {
         "section": "encdec-name",
@@ -135,20 +182,32 @@ def route_encdec_name():
 def route_sign_message():
     message = request.form.get("message", "")
     if not message:
+        add_history("sign", "Sign Message", error_message="Empty message", status="error")
         return render_template("index.html", keys_exists=_keys_ok(),
                                result={"section": "sign-message", "error": "Pesan tidak boleh kosong."})
 
     if not _keys_ok():
+        add_history("sign", "Sign Message", input_data=message[:100], error_message="Keys not available", status="error")
         return render_template("index.html", keys_exists=False,
                                result={"section": "sign-message", "error": "Kunci belum tersedia. Silakan Generate Keys."})
 
-    # Ambil kontrol baru
     limit = int(request.form.get("limit", "50"))
     show_ascii = bool(request.form.get("show_ascii"))
 
     priv = load_private_key(PRIVATE_KEY_PATH)
     data = message.encode("utf-8")
     signature, enc_ms = sign_data(data, priv)
+
+    # Catat di history
+    add_history(
+        operation_type="sign",
+        operation_name="Sign Message",
+        input_data=message[:100],
+        output_data=base64.b64encode(signature).decode("ascii")[:100],
+        execution_time_ms=enc_ms,
+        status="success",
+        additional_info=f"signature_size={len(signature)}"
+    )
 
     result = {
         "section": "sign-message",
@@ -167,17 +226,18 @@ def route_verify_message():
     message = request.form.get("message", "")
     signature_text = request.form.get("signature_b64", "")
     if not message or not signature_text:
+        add_history("verify", "Verify Message", input_data=message[:100], error_message="Empty message or signature", status="error")
         return render_template("index.html", keys_exists=_keys_ok(),
                                result={"section": "verify-message", "error": "Pesan dan signature wajib diisi."})
 
     if not _keys_ok():
+        add_history("verify", "Verify Message", input_data=message[:100], error_message="Keys not available", status="error")
         return render_template("index.html", keys_exists=False,
                                result={"section": "verify-message", "error": "Kunci belum tersedia. Silakan Generate Keys."})
 
     pub = load_public_key(PUBLIC_KEY_PATH)
     data = message.encode("utf-8")
 
-    # Coba deteksi Base64; jika tidak valid, gunakan bytes mentah dari teks
     decode_mode = "base64"
     try:
         sig_candidate = base64.b64decode(signature_text.strip(), validate=True)
@@ -187,6 +247,17 @@ def route_verify_message():
         signature = signature_text.encode("utf-8")
 
     is_valid, dec_ms = verify_signature(signature, data, pub)
+
+    # Catat di history
+    add_history(
+        operation_type="verify",
+        operation_name="Verify Message",
+        input_data=message[:100],
+        output_data=f"valid={is_valid}",
+        execution_time_ms=dec_ms,
+        status="success" if is_valid else "warning",
+        additional_info=f"decode_mode={decode_mode}"
+    )
 
     result = {
         "section": "verify-message",
@@ -210,16 +281,29 @@ def route_verify_message():
 def route_sign_file():
     file = request.files.get("file")
     if not file or file.filename == "":
+        add_history("sign", "Sign File", error_message="No file uploaded", status="error")
         return render_template("index.html", keys_exists=_keys_ok(),
                                result={"section": "sign-file", "error": "Silakan unggah file untuk ditandatangani."})
 
     if not _keys_ok():
+        add_history("sign", "Sign File", input_data=file.filename, error_message="Keys not available", status="error")
         return render_template("index.html", keys_exists=False,
                                result={"section": "sign-file", "error": "Kunci belum tersedia. Silakan Generate Keys."})
 
     priv = load_private_key(PRIVATE_KEY_PATH)
     data = file.read()
     signature, enc_ms = sign_data(data, priv)
+
+    # Catat di history
+    add_history(
+        operation_type="sign",
+        operation_name="Sign File",
+        input_data=file.filename,
+        output_data=base64.b64encode(signature).decode("ascii")[:100],
+        execution_time_ms=enc_ms,
+        status="success",
+        additional_info=f"file_size={len(data)},signature_size={len(signature)}"
+    )
 
     result = {
         "section": "sign-file",
@@ -235,17 +319,30 @@ def route_verify_file():
     file = request.files.get("file")
     signature_text = request.form.get("signature_b64", "")
     if not file or file.filename == "" or not signature_text:
+        add_history("verify", "Verify File", error_message="No file or signature provided", status="error")
         return render_template("index.html", keys_exists=_keys_ok(),
                                result={"section": "verify-file", "error": "Unggah file dan isi signature Base64."})
 
     if not _keys_ok():
+        add_history("verify", "Verify File", input_data=file.filename, error_message="Keys not available", status="error")
         return render_template("index.html", keys_exists=False,
                                result={"section": "verify-file", "error": "Kunci belum tersedia. Silakan Generate Keys."})
 
     pub = load_public_key(PUBLIC_KEY_PATH)
     data = file.read()
-    signature = detect_and_decode_signature(signature_text)
+    signature, decode_mode = detect_and_decode_signature(signature_text)
     is_valid, dec_ms = verify_signature(signature, data, pub)
+
+    # Catat di history
+    add_history(
+        operation_type="verify",
+        operation_name="Verify File",
+        input_data=file.filename,
+        output_data=f"valid={is_valid}",
+        execution_time_ms=dec_ms,
+        status="success" if is_valid else "warning",
+        additional_info=f"file_size={len(data)},decode_mode={decode_mode}"
+    )
 
     result = {
         "section": "verify-file",
@@ -253,7 +350,66 @@ def route_verify_file():
         "dec_ms": f"{dec_ms:.3f}",
         "verify_valid": is_valid,
     }
-    return render_template("index.html", keys_exists=True, result=result)
+    return render_template("index.html", keys_exists=_keys_ok(), result=result)
+
+# ==== Routes untuk History dan Statistik ====
+@app.route("/history", methods=["GET"])
+def route_history():
+    """Tampilkan halaman history dengan pagination."""
+    page = request.args.get("page", 1, type=int)
+    per_page = 20
+    offset = (page - 1) * per_page
+    
+    history_records = get_all_history(limit=per_page, offset=offset)
+    total_count = get_history_count()
+    total_pages = (total_count + per_page - 1) // per_page
+    
+    return render_template("history.html", 
+                          history=history_records,
+                          page=page,
+                          total_pages=total_pages,
+                          total_count=total_count)
+
+@app.route("/history-api", methods=["GET"])
+def route_history_api():
+    """API endpoint untuk mendapatkan history dalam format JSON."""
+    page = request.args.get("page", 1, type=int)
+    op_type = request.args.get("type", None)
+    per_page = request.args.get("per_page", 20, type=int)
+    offset = (page - 1) * per_page
+    
+    if op_type:
+        history_records = get_history_by_type(op_type, limit=per_page, offset=offset)
+        total_count = get_history_count(op_type)
+    else:
+        history_records = get_all_history(limit=per_page, offset=offset)
+        total_count = get_history_count()
+    
+    return jsonify({
+        "success": True,
+        "data": history_records,
+        "pagination": {
+            "page": page,
+            "per_page": per_page,
+            "total": total_count,
+            "total_pages": (total_count + per_page - 1) // per_page
+        }
+    })
+
+@app.route("/statistics", methods=["GET"])
+def route_statistics():
+    """Tampilkan halaman statistik operasi."""
+    stats = get_statistics()
+    return render_template("statistics.html", statistics=stats)
+
+@app.route("/statistics-api", methods=["GET"])
+def route_statistics_api():
+    """API endpoint untuk mendapatkan statistik dalam format JSON."""
+    stats = get_statistics()
+    return jsonify({
+        "success": True,
+        "data": stats
+    })
 
 def _keys_ok() -> bool:
     return os.path.exists(PRIVATE_KEY_PATH) and os.path.exists(PUBLIC_KEY_PATH)
@@ -303,10 +459,23 @@ def route_hash():
     algo = request.form.get("algo", "sha256")
 
     if not message:
+        add_history("hash", "Hash Message", error_message="Empty message", status="error")
         return render_template("index.html", keys_exists=_keys_ok(),
                                result={"section": "hash", "error": "Pesan wajib diisi untuk hashing."})
 
     digest, hash_ms, algo_label = hash_data(message.encode("utf-8"), algo)
+    
+    # Catat hash pertama
+    add_history(
+        operation_type="hash",
+        operation_name="Hash Message",
+        input_data=message[:100],
+        output_data=digest.hex()[:50],
+        execution_time_ms=hash_ms,
+        status="success",
+        additional_info=f"algo={algo}"
+    )
+    
     result = {
         "section": "hash",
         "algo_label": algo_label,
@@ -322,6 +491,18 @@ def route_hash():
         digest2, hash2_ms, _ = hash_data(message2.encode("utf-8"), algo)
         hamming_bits = hamming_distance_bytes(digest, digest2)
         percent_diff = (hamming_bits / (len(digest) * 8)) * 100 if len(digest) > 0 else 0.0
+        
+        # Catat hash kedua
+        add_history(
+            operation_type="hash",
+            operation_name="Hash Message (Comparison)",
+            input_data=message2[:100],
+            output_data=f"hamming_distance={hamming_bits}",
+            execution_time_ms=hash2_ms,
+            status="success",
+            additional_info=f"algo={algo},percent_diff={percent_diff:.3f}"
+        )
+        
         result.update({
             "has_second": True,
             "message2": message2,
